@@ -249,7 +249,7 @@ RUN apt-get update && apt-get install -y wget gpg && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # =============================================================================
-# LAYER 13 — GitHub CLI
+# LAYER 12 — GitHub CLI
 # Used as part of various workflows
 # =============================================================================
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
@@ -262,8 +262,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     && apt-get update && apt-get install -y --no-install-recommends gh \
     && rm -rf /var/lib/apt/lists/*
 
+# CI checkouts are owned by the runner user, not the container user
+RUN git config --system --add safe.directory '*'
+
 # =============================================================================
-# LAYER 12 — Environment, workspace, entrypoint
+# LAYER 13 — Environment, workspace, entrypoint
 # This layer is the cheapest to rebuild — put all ENV/config here.
 # Always keep this as the final layer.
 # =============================================================================
@@ -280,6 +283,7 @@ RUN echo "=== ChiselWare Dev Environment ===" \
     && java -version \
     && sbt --version \
     && scala-cli version \
+    && gh --version \
     && firtool --version \
     && yosys -V \
     && sta --version \

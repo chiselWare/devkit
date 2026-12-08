@@ -13,7 +13,7 @@
   // ==========================================================================
   "name": "ChiselWare Dev Environment",
   // Update this version to match the current ChiselWare release
-  "image": "ghcr.io/chiselware/dev-full:0.10.1",
+  "image": "ghcr.io/chiselware/dev-full:0.11.0",
   // Project root is mounted as /workspace
   "workspaceFolder": "/workspace",
   "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind,consistency=cached",
