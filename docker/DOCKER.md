@@ -14,12 +14,12 @@ The container is published to two registries:
 working inside Azure, but not currently available.
 
 > **Note on versioning:** the container (SSE) version may lag the
-> infrastructure/DevKit release version. The SSE is only rebuilt and
+> Devkit release version. The SSE is only rebuilt and
 > re-tagged when the toolchain itself changes. Major and minor versions
-> are kept in sync across infrastructure, DevKit, and the container;
-> patch versions may diverge. For example, infrastructure 0.8.2 may still
+> are kept in sync across SSE, DevKit, and Maven artifacts;
+> patch versions may diverge. For example, DevKit `0.8.2` may still
 > ship the `dev-full:0.8.0` container if the SSE has not changed since
-> 0.8.0.
+> `0.8.0`.
 
 ---
 
@@ -120,7 +120,7 @@ The `image` field in `devcontainer.json` pins the SSE container version:
 // The "image" tag is the SSE container version, which may lag the
 // infrastructure/DevKit release version. Bump it only when the SSE
 // toolchain itself changes (a container rebuild).
-"image": "ghcr.io/chiselware/dev-full:0.8.0"
+"image": "ghcr.io/chiselware/dev-full:x.y.z"
 ```
 
 The DevKit and `00-000-dff` template devcontainer files are intentionally kept identical. If they ever differ, that is a deliberate choice, not drift.
