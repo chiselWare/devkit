@@ -13,8 +13,9 @@
 #   sse            files from the sse repo at tag v<sse_version>; image on GHCR
 #   documentation  PDFs attached to the documentation release v<documentation_version>
 #
-# READ_TOKEN (the DEVKIT_REPO_TOKEN secret) must be able to read the private
-# sse and documentation repos.
+# Reading the private sse and documentation repos uses the chiselWare release
+# GitHub App: RELEASE_APP_ID (variable) and RELEASE_APP_PRIVATE_KEY (secret).
+# The app must be installed on sse and documentation with Contents: read.
 
 name: chiselWare release
 
@@ -51,7 +52,6 @@ env:
   TOOLS_VERSION: ${{ inputs.tools_version || inputs.chiselware_version }}
   SSE_VERSION: ${{ inputs.sse_version || inputs.chiselware_version }}
   DOC_VERSION: ${{ inputs.documentation_version || inputs.chiselware_version }}
-  READ_TOKEN: ${{ secrets.DEVKIT_REPO_TOKEN }}
 
 jobs:
   release:
@@ -81,12 +81,14 @@ jobs:
             exit 1
           fi
 
-      - name: Check the read token is set
-        run: |
-          if [ -z "$READ_TOKEN" ]; then
-            echo "::error::The DEVKIT_REPO_TOKEN secret is not set in devkit."
-            exit 1
-          fi
+      - name: Get a token to read sse and documentation
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: chiselware
+          repositories: sse,documentation
 
       # ---- Verify every pinned component exists before touching anything ----
 
@@ -109,6 +111,8 @@ jobs:
       # ---- Pull from the component repos ----
 
       - name: Get sse files at its tag
+        env:
+          READ_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           git clone --quiet --depth 1 --branch "v${SSE_VERSION}" \
             "https://x-access-token:${READ_TOKEN}@github.com/${ORG}/sse.git" /tmp/sse
@@ -116,7 +120,7 @@ jobs:
 
       - name: Get documentation PDFs
         env:
-          GH_TOKEN: ${{ env.READ_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           mkdir -p /tmp/doc
           gh release download "v${DOC_VERSION}" --repo "${ORG}/documentation" \
