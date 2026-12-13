@@ -1,0 +1,200 @@
+# devkit/.github/workflows/release.yml
+#
+# Assembles a chiselWare release in devkit by PULLING pinned versions of each
+# component. This is the only workflow that writes to devkit.
+#
+# Run it by hand: Actions -> "chiselWare release" -> Run workflow.
+# Leave "Dry run" ticked first: it assembles everything and uploads the result
+# as an artifact, without committing, tagging or releasing. Check it, then run
+# again with "Dry run" unticked.
+#
+# Sources:
+#   tools          Maven Central (checked only)
+#   sse            files from the sse repo at tag v<sse_version>; image on GHCR
+#   documentation  PDFs attached to the documentation release v<documentation_version>
+#
+# READ_TOKEN (the DEVKIT_REPO_TOKEN secret) must be able to read the private
+# sse and documentation repos.
+
+name: chiselWare release
+
+on:
+  workflow_dispatch:
+    inputs:
+      chiselware_version:
+        description: "chiselWare version (devkit tag), e.g. 0.11.0"
+        required: true
+      tools_version:
+        description: "tools version (blank = chiselWare version)"
+        required: false
+      sse_version:
+        description: "sse version (blank = chiselWare version)"
+        required: false
+      documentation_version:
+        description: "documentation version (blank = chiselWare version)"
+        required: false
+      dry_run:
+        description: "Dry run: assemble and upload only, no commit/tag/release"
+        type: boolean
+        default: true
+
+concurrency:
+  group: chiselware-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # commit, tag and create the devkit release
+
+env:
+  ORG: chiselware
+  CW_VERSION: ${{ inputs.chiselware_version }}
+  TOOLS_VERSION: ${{ inputs.tools_version || inputs.chiselware_version }}
+  SSE_VERSION: ${{ inputs.sse_version || inputs.chiselware_version }}
+  DOC_VERSION: ${{ inputs.documentation_version || inputs.chiselware_version }}
+  READ_TOKEN: ${{ secrets.DEVKIT_REPO_TOKEN }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out devkit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Show what will be assembled
+        run: |
+          {
+            echo "### chiselWare ${CW_VERSION}"
+            echo "| Component | Version |"
+            echo "|---|---|"
+            echo "| tools | ${TOOLS_VERSION} |"
+            echo "| sse | ${SSE_VERSION} |"
+            echo "| documentation | ${DOC_VERSION} |"
+            echo "| dry run | ${{ inputs.dry_run }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Refuse to overwrite an existing devkit release
+        run: |
+          if git rev-parse -q --verify "refs/tags/v${CW_VERSION}" >/dev/null; then
+            echo "::error::Tag v${CW_VERSION} already exists in devkit."
+            exit 1
+          fi
+
+      - name: Check the read token is set
+        run: |
+          if [ -z "$READ_TOKEN" ]; then
+            echo "::error::The DEVKIT_REPO_TOKEN secret is not set in devkit."
+            exit 1
+          fi
+
+      # ---- Verify every pinned component exists before touching anything ----
+
+      - name: Verify tools is on Maven Central
+        run: |
+          for mod in ipf syn scalafix-rules conformance verilogheaders; do
+            pom="https://repo1.maven.org/maven2/org/chiselware/chiselware-${mod}_2.13/${TOOLS_VERSION}/chiselware-${mod}_2.13-${TOOLS_VERSION}.pom"
+            if ! curl -sfI "$pom" >/dev/null; then
+              echo "::error::chiselware-${mod}_2.13 ${TOOLS_VERSION} not found on Maven Central (new releases can take ~30 min to appear)."
+              exit 1
+            fi
+            echo "ok: chiselware-${mod}_2.13 ${TOOLS_VERSION}"
+          done
+
+      - name: Verify the dev image is on GHCR
+        run: |
+          docker manifest inspect "ghcr.io/${ORG}/dev-full:${SSE_VERSION}" >/dev/null
+          echo "ok: dev-full:${SSE_VERSION}"
+
+      # ---- Pull from the component repos ----
+
+      - name: Get sse files at its tag
+        run: |
+          git clone --quiet --depth 1 --branch "v${SSE_VERSION}" \
+            "https://x-access-token:${READ_TOKEN}@github.com/${ORG}/sse.git" /tmp/sse
+          ls -la /tmp/sse/docker
+
+      - name: Get documentation PDFs
+        env:
+          GH_TOKEN: ${{ env.READ_TOKEN }}
+        run: |
+          mkdir -p /tmp/doc
+          gh release download "v${DOC_VERSION}" --repo "${ORG}/documentation" \
+            --pattern "chiselWareStandard.pdf" --pattern "chiselWareDevGuide.pdf" \
+            --dir /tmp/doc
+          ls -la /tmp/doc
+
+      # ---- Assemble devkit ----
+
+      - name: Copy files into place
+        run: |
+          set -e
+          # Container files from sse/docker (devkit keeps docker/.gitkeep)
+          for f in Dockerfile DOCKER.md run-chiselware-linux.sh run-chiselware-mac.sh \
+                   run-chiselware-wsl.sh .devcontainer/devcontainer.json; do
+            mkdir -p "docker/$(dirname "$f")"
+            cp "/tmp/sse/docker/$f" "docker/$f"
+          done
+          chmod +x docker/run-chiselware-*.sh
+          # PDFs at the devkit root
+          cp /tmp/doc/chiselWareStandard.pdf /tmp/doc/chiselWareDevGuide.pdf .
+
+      - name: Write the versions manifest
+        run: |
+          cat > chiselware-versions.properties <<EOF
+          # chiselWare ${CW_VERSION}: exact component versions in this release
+          chiselware=${CW_VERSION}
+          tools=${TOOLS_VERSION}
+          sse=${SSE_VERSION}
+          image=ghcr.io/${ORG}/dev-full:${SSE_VERSION}
+          documentation=${DOC_VERSION}
+          EOF
+          cat chiselware-versions.properties
+
+      - name: Show the changes
+        run: |
+          git add -A
+          git status --short
+          { echo "### Changes"; echo '```'; git status --short; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      # ---- Smoke test: the template builds in the pinned image ----
+
+      - name: Smoke build of 00-000-dff in the pinned image
+        run: |
+          docker run --rm "ghcr.io/${ORG}/dev-full:${SSE_VERSION}" bash -lc "
+            set -e
+            git clone --quiet --depth 1 --branch v${CW_VERSION} https://github.com/${ORG}/00-000-dff.git /tmp/dff
+            cd /tmp/dff && sbt -batch compile"
+
+      # ---- Dry run: hand back the assembled tree ----
+
+      - name: Upload the assembled devkit (dry run)
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: devkit-${{ inputs.chiselware_version }}-dry-run
+          path: |
+            .
+            !.git
+          include-hidden-files: true
+
+      # ---- Publish ----
+
+      - name: Commit, tag and push
+        if: ${{ !inputs.dry_run }}
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chiselWare ${CW_VERSION} (tools ${TOOLS_VERSION}, sse ${SSE_VERSION}, documentation ${DOC_VERSION})"
+          git tag -a "v${CW_VERSION}" -m "chiselWare ${CW_VERSION}"
+          git push origin HEAD "v${CW_VERSION}"
+
+      - name: Create the devkit release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${CW_VERSION}" \
+            --title "chiselWare ${CW_VERSION}" \
+            --notes "Components: tools ${TOOLS_VERSION} · sse ${SSE_VERSION} · documentation ${DOC_VERSION}" \
+            chiselWareStandard.pdf chiselWareDevGuide.pdf chiselware-versions.properties
